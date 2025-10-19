@@ -8,6 +8,8 @@ interface StandbyScreenProps {
   onConnect: () => void;
   onDisconnect: () => void;
   getStatusColor: () => string;
+  autoConnectEnabled: boolean;
+  onToggleAutoConnect: (enabled: boolean) => void;
 }
 
 const StandbyScreen: React.FC<StandbyScreenProps> = ({
@@ -16,7 +18,9 @@ const StandbyScreen: React.FC<StandbyScreenProps> = ({
   statusMessage,
   onConnect,
   onDisconnect,
-  getStatusColor
+  getStatusColor,
+  autoConnectEnabled,
+  onToggleAutoConnect
 }) => {
   return (
     <div className="standby-screen">
@@ -55,22 +59,38 @@ const StandbyScreen: React.FC<StandbyScreenProps> = ({
         </div>
 
         <div className="standby-connection">
-          <button
-            onClick={onConnect}
-            disabled={connecting || connectionStatus === 'connected'}
-            className="nav-item nav-button connect-button"
-          >
-            {connecting ? 'Connecting...' : 'Connect to MSFS24'}
-          </button>
-          
-          {connectionStatus === 'connected' && (
+          <div className="connection-buttons">
             <button
-              onClick={onDisconnect}
-              className="nav-item nav-button disconnect-button"
+              onClick={onConnect}
+              disabled={connecting || connectionStatus === 'connected'}
+              className="nav-item nav-button connect-button"
             >
-              Disconnect
+              {connecting ? 'Connecting...' : 'Connect to MSFS24'}
             </button>
-          )}
+            
+            {connectionStatus === 'connected' && (
+              <button
+                onClick={onDisconnect}
+                className="nav-item nav-button disconnect-button"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+
+          {/* Auto-Connect Toggle */}
+          <div className="auto-connect-toggle">
+            <label className="toggle-label">
+              <input
+                type="checkbox"
+                checked={autoConnectEnabled}
+                onChange={(e) => onToggleAutoConnect(e.target.checked)}
+                className="toggle-checkbox"
+              />
+              <span className="toggle-slider"></span>
+              <span className="toggle-text">Auto-Connect</span>
+            </label>
+          </div>
         </div>
 
       </div>

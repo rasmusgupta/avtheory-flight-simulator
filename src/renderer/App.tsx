@@ -11,6 +11,7 @@ import { useFlightSession } from '../hooks/useFlightSession';
 import { useLocalFlightServer } from '../hooks/useLocalFlightServer';
 import { RealtimeFlightData } from '../types/database';
 import { useSettings } from '../contexts/SettingsContext';
+import { useAutoConnect } from '../hooks/useAutoConnect';
 import bgBlueDark from '../../bg_bluedark.png';
 import './App.css';
 
@@ -48,6 +49,9 @@ function App() {
 
   // Settings context
   const { settings } = useSettings();
+// Auto-connect preference
+  const { autoConnectEnabled, toggleAutoConnect, isLoading: autoConnectLoading } = useAutoConnect();
+  const [autoConnectAttempted, setAutoConnectAttempted] = useState(false);
 
   // Update flight data from local server when available
   useEffect(() => {
@@ -178,6 +182,15 @@ function App() {
     processFlightData();
   }, [flightData, settings, currentSession, isRecording, isAutoRecording, evaluateAutoRecording]);
 
+  // Auto-connect effect
+  useEffect(() => {
+    if (!autoConnectLoading && autoConnectEnabled && !autoConnectAttempted && connectionStatus === "initializing" && !connecting) {
+      console.log("[App] Auto-connecting to SimConnect...");
+      setAutoConnectAttempted(true);
+      handleConnect();
+    }
+  }, [autoConnectLoading, autoConnectEnabled, autoConnectAttempted, connectionStatus, connecting]);
+
   const handleConnect = async () => {
     try {
       console.log('[Renderer] User initiated connection...');
@@ -301,7 +314,6 @@ function App() {
           onViewChange={setCurrentView}
           connectionStatus={statusMessage}
           getStatusColor={getStatusColor}
-          // Recording controls
           isConnected={connectionStatus === 'connected'}
           hasFlightData={!!flightData}
           currentSession={currentSession}
@@ -332,6 +344,8 @@ function App() {
                 statusMessage={statusMessage}
                 onConnect={handleConnect}
                 onDisconnect={handleDisconnect}
+                autoConnectEnabled={autoConnectEnabled}
+                onToggleAutoConnect={toggleAutoConnect}
                 getStatusColor={getStatusColor}
               />
             ) : (

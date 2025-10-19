@@ -1128,7 +1128,110 @@ html, body {
   flex-wrap: wrap;
 }
 
+
 .standby-footer {
+
+/* Connection buttons container */
+.connection-buttons {
+  display: flex;
+  gap: var(--spacing-sm);
+  justify-content: center;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+/* Center button text */
+.connect-button, .disconnect-button {
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Auto-Connect Toggle Container */
+.auto-connect-toggle {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin-top: var(--spacing-sm);
+}
+
+/* Toggle Label */
+.toggle-label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  cursor: pointer;
+  user-select: none;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-radius: var(--card-border-radius);
+  transition: background-color 0.2s ease;
+}
+
+.toggle-label:hover {
+  background-color: rgba(99, 102, 241, 0.1);
+}
+
+/* Hidden checkbox */
+.toggle-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
+
+/* Toggle slider */
+.toggle-slider {
+  display: inline-flex;
+  width: 40px;
+  height: 24px;
+  background-color: var(--border-secondary);
+  border-radius: 12px;
+  position: relative;
+  transition: background-color 0.3s ease;
+  border: 1px solid var(--border-primary);
+}
+
+.toggle-slider::before {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: white;
+  top: 1px;
+  left: 1px;
+  transition: left 0.3s ease;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+}
+
+/* Checked state */
+.toggle-checkbox:checked + .toggle-slider {
+  background-color: var(--avtheory-blue);
+  border-color: var(--avtheory-blue);
+}
+
+.toggle-checkbox:checked + .toggle-slider::before {
+  left: 19px;
+}
+
+/* Toggle text label */
+.toggle-text {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* Focus state for accessibility */
+.toggle-checkbox:focus + .toggle-slider {
+  outline: 2px solid var(--avtheory-blue);
+  outline-offset: 2px;
+}
+
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
