@@ -1,5 +1,4 @@
 import React from 'react';
-import AvTheoryLogo from './AvTheoryLogo';
 
 interface StandbyScreenProps {
   connectionStatus: string;
@@ -18,13 +17,35 @@ const StandbyScreen: React.FC<StandbyScreenProps> = ({
   onDisconnect,
   getStatusColor
 }) => {
+  // Import background image
+  const backgroundImage = require('../assets/images/AvTheoryAI 1.png');
+  const logoImage = require('../assets/images/Logo PNG_4.png');
+
   return (
-    <div className="standby-screen">
+    <div 
+      className="standby-screen"
+      style={{
+        backgroundImage: `url(${backgroundImage})`,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+        backgroundRepeat: 'no-repeat',
+      }}
+    >
+      {/* Background overlay for readability */}
+      <div className="standby-background" />
+      
       <div className="standby-content">
+        {/* Welcome Header with New Logo */}
         <div className="standby-header">
-          <AvTheoryLogo size={80} showText={false} />
+          <img 
+            src={logoImage}
+            alt="AvTheory AI Logo" 
+            className="standby-logo"
+          />
+          <h1 className="standby-title">AvTheory Flight Simulator</h1>
         </div>
 
+        {/* Instructions */}
         <div className="standby-instructions">
           <h2>Getting Started</h2>
           <div className="instruction-steps">
@@ -54,6 +75,7 @@ const StandbyScreen: React.FC<StandbyScreenProps> = ({
           </div>
         </div>
 
+        {/* Connection Controls */}
         <div className="standby-connection">
           <button
             onClick={onConnect}
