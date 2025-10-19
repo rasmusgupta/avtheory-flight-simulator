@@ -13,14 +13,17 @@ import * as fsSync from 'fs';
 const { open, Protocol, SimConnectPeriod, SimConnectDataType, SimConnectConstants } = require('node-simconnect');
 
 // Import local storage types
-import { 
-  LocalFlightSession, 
-  LocalFlightFile, 
+import {
+  LocalFlightSession,
+  LocalFlightFile,
   LocalStorageStats,
   LocalFileStorageUtils,
   FlightDataExporter,
   GpxExporter
 } from '../lib/localFileStorage';
+
+// Import Flight Data Server
+import FlightDataServer from './flightDataServer';
 
 // Flight data state
 let simConnect: any = null;
@@ -379,9 +382,18 @@ class MainWindow {
   }
 
   private initializeApp() {
-    app.whenReady().then(() => {
+    app.whenReady().then(async () => {
       this.createWindow();
       this.setupIpcHandlers();
+
+      // Initialize and start flight data server
+      try {
+        FlightDataServer.initialize();
+        await FlightDataServer.start(9001);
+        console.log('[Main] Flight data server started successfully on port 9001');
+      } catch (error) {
+        console.error('[Main] Failed to start flight data server:', error);
+      }
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) {
@@ -600,7 +612,15 @@ class MainWindow {
             };
 
             flightData = processedData;
-            this.sendToRenderer('flight-data-update', processedData);
+            const flightDataWithTimestamp = {
+              ...processedData,
+              timestamp: new Date().toISOString(),
+            };
+            this.sendToRenderer('flight-data-update', flightDataWithTimestamp);
+
+            // Broadcast to HTTP server clients
+            FlightDataServer.updateFlightData(flightDataWithTimestamp);
+
             console.log('[Main] Real flight data received:', processedData);
             
           } catch (dataError) {
@@ -1113,10 +1133,12 @@ class MainWindow {
   }
 
 
-  private cleanup() {
+  private async cleanup() {
     if (simConnect && isConnected) {
       this.disconnectFromSimulator().catch(console.error);
     }
+    // Stop flight data server
+    await FlightDataServer.stop();
   }
 }
 
