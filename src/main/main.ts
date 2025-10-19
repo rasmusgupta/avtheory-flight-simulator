@@ -1,4 +1,10 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+// Use require for Electron to avoid TypeScript compilation issues
+const electron = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = electron;
+
+// Type declarations for TypeScript
+type BrowserWindowType = typeof BrowserWindow extends new (...args: any[]) => infer T ? T : any;
+
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import * as fsSync from 'fs';
@@ -44,8 +50,22 @@ interface FlightData {
 
 // File system utilities for main process
 class FileSystemManager {
-  private static readonly USER_DATA_PATH = app.getPath('userData');
-  private static readonly FLIGHT_LOGS_PATH = path.join(FileSystemManager.USER_DATA_PATH, 'flight-logs');
+  private static _userDataPath: string = '';
+  private static _flightLogsPath: string = '';
+
+  private static get USER_DATA_PATH(): string {
+    if (!this._userDataPath) {
+      this._userDataPath = app.getPath('userData');
+    }
+    return this._userDataPath;
+  }
+
+  private static get FLIGHT_LOGS_PATH(): string {
+    if (!this._flightLogsPath) {
+      this._flightLogsPath = path.join(this.USER_DATA_PATH, 'flight-logs');
+    }
+    return this._flightLogsPath;
+  }
 
   // Ensure directory exists
   static async ensureDirectoryExists(dirPath: string): Promise<void> {
@@ -95,8 +115,25 @@ class FileSystemManager {
   // Load flight session from local file
   static async loadFlightSession(filePath: string): Promise<LocalFlightFile> {
     const fullPath = filePath.startsWith(this.FLIGHT_LOGS_PATH) ? filePath : this.getFlightLogsPath(filePath);
-    const content = await fs.readFile(fullPath, 'utf8');
-    return JSON.parse(content) as LocalFlightFile;
+
+    try {
+      const content = await fs.readFile(fullPath, 'utf8');
+      return JSON.parse(content) as LocalFlightFile;
+    } catch (error) {
+      console.error(`[FileSystemManager] Error loading flight session from ${fullPath}:`, error);
+
+      // If JSON parsing fails, delete the corrupted file
+      if (error instanceof SyntaxError) {
+        console.warn(`[FileSystemManager] Deleting corrupted flight session file: ${fullPath}`);
+        try {
+          await fs.unlink(fullPath);
+        } catch (deleteError) {
+          console.error(`[FileSystemManager] Failed to delete corrupted file:`, deleteError);
+        }
+      }
+
+      throw error;
+    }
   }
 
   // Update flight session
@@ -113,55 +150,150 @@ class FileSystemManager {
   // Append data points to existing session
   static async appendDataPoints(filePath: string, dataPoints: import('../types/database').FlightDataPoint[]): Promise<void> {
     const fullPath = filePath.startsWith(this.FLIGHT_LOGS_PATH) ? filePath : this.getFlightLogsPath(filePath);
-    const flightFile = await this.loadFlightSession(fullPath);
-    
-    flightFile.dataPoints.push(...dataPoints);
-    flightFile.metadata.lastModified = new Date().toISOString();
-    flightFile.metadata.dataPointCount = flightFile.dataPoints.length;
-    
-    const content = JSON.stringify(flightFile, null, 2);
-    await fs.writeFile(fullPath, content, 'utf8');
-    
-    // Update file size
-    const stats = await fs.stat(fullPath);
-    flightFile.metadata.fileSizeBytes = stats.size;
-    await fs.writeFile(fullPath, JSON.stringify(flightFile, null, 2), 'utf8');
+
+    try {
+      const flightFile = await this.loadFlightSession(fullPath);
+
+      flightFile.dataPoints.push(...dataPoints);
+      flightFile.metadata.lastModified = new Date().toISOString();
+      flightFile.metadata.dataPointCount = flightFile.dataPoints.length;
+
+      const content = JSON.stringify(flightFile, null, 2);
+      await fs.writeFile(fullPath, content, 'utf8');
+
+      // Update file size in metadata (but don't write again to avoid corruption)
+      const stats = await fs.stat(fullPath);
+      flightFile.metadata.fileSizeBytes = stats.size;
+
+      console.log(`[FileSystemManager] Successfully appended ${dataPoints.length} data points to ${filePath}`);
+    } catch (error) {
+      console.error(`[FileSystemManager] Failed to append data points to ${filePath}:`, error);
+
+      // Don't rethrow the error to prevent infinite loops in the calling code
+      // The corrupted file has already been deleted by loadFlightSession if it was a JSON error
+    }
   }
 
   // List all flight sessions
   static async listFlightSessions(): Promise<LocalFlightSession[]> {
     const sessions: LocalFlightSession[] = [];
-    
+
     try {
       await this.ensureDirectoryExists(this.FLIGHT_LOGS_PATH);
-      const dailyDirs = await fs.readdir(this.FLIGHT_LOGS_PATH);
-      
-      for (const dailyDir of dailyDirs) {
-        const dailyPath = path.join(this.FLIGHT_LOGS_PATH, dailyDir);
-        const stat = await fs.stat(dailyPath);
-        
+      await this.scanDirectoryForSessions(this.FLIGHT_LOGS_PATH, sessions);
+    } catch (error) {
+      console.error('Failed to list flight sessions:', error);
+    }
+
+    // Sort by start time (newest first)
+    return sessions.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
+  }
+
+  // Helper method to recursively scan directories for session files
+  private static async scanDirectoryForSessions(dirPath: string, sessions: LocalFlightSession[]): Promise<void> {
+    try {
+      const items = await fs.readdir(dirPath);
+
+      for (const item of items) {
+        const itemPath = path.join(dirPath, item);
+        const stat = await fs.stat(itemPath);
+
         if (stat.isDirectory()) {
-          const sessionFiles = await fs.readdir(dailyPath);
-          
-          for (const sessionFile of sessionFiles) {
-            if (sessionFile.endsWith('.json')) {
-              try {
-                const sessionPath = path.join(dailyPath, sessionFile);
-                const flightFile = await this.loadFlightSession(sessionPath);
-                sessions.push(flightFile.session);
-              } catch (error) {
-                console.warn(`Failed to load session from ${sessionFile}:`, error);
-              }
-            }
+          // Recursively scan subdirectories
+          await this.scanDirectoryForSessions(itemPath, sessions);
+        } else if (item.endsWith('.json')) {
+          // Process JSON files
+          try {
+            const flightFile = await this.loadFlightSession(itemPath);
+            sessions.push(flightFile.session);
+          } catch (error) {
+            console.warn(`Failed to load session from ${item}:`, error);
           }
         }
       }
     } catch (error) {
-      console.error('Failed to list flight sessions:', error);
+      console.warn(`Failed to scan directory ${dirPath}:`, error);
     }
-    
-    // Sort by start time (newest first)
-    return sessions.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
+  }
+
+  // Recalculate session metadata from data points
+  static async recalculateSessionMetadata(filePath: string): Promise<void> {
+    const fullPath = filePath.startsWith(this.FLIGHT_LOGS_PATH) ? filePath : this.getFlightLogsPath(filePath);
+
+    try {
+      const flightFile = await this.loadFlightSession(fullPath);
+      const { session, dataPoints } = flightFile;
+
+      if (dataPoints.length === 0) {
+        return;
+      }
+
+      // Calculate metadata from data points
+      let maxAltitude = 0;
+      let maxSpeed = 0;
+      let maxGroundSpeed = 0;
+      let totalDistance = 0;
+      let prevPoint: any = null;
+
+      for (const point of dataPoints) {
+        maxAltitude = Math.max(maxAltitude, point.altitude || 0);
+        maxSpeed = Math.max(maxSpeed, point.airspeed || 0);
+        maxGroundSpeed = Math.max(maxGroundSpeed, point.ground_speed || 0);
+
+        // Calculate distance from previous point
+        if (prevPoint) {
+          const distance = this.calculateDistance(
+            prevPoint.latitude,
+            prevPoint.longitude,
+            point.latitude,
+            point.longitude
+          );
+          totalDistance += distance;
+        }
+        prevPoint = point;
+      }
+
+      // Calculate actual duration from timestamps
+      const firstPoint = dataPoints[0];
+      const lastPoint = dataPoints[dataPoints.length - 1];
+      const actualDuration = Math.round(
+        (new Date(lastPoint.timestamp).getTime() - new Date(firstPoint.timestamp).getTime()) / 1000
+      );
+
+      // Update session with recalculated metadata
+      const updatedSession: LocalFlightSession = {
+        ...session,
+        max_altitude: maxAltitude,
+        max_speed: maxSpeed,
+        max_ground_speed: maxGroundSpeed,
+        total_distance: totalDistance,
+        total_duration: actualDuration,
+        flight_path_points: dataPoints.length,
+        updated_at: new Date().toISOString()
+      };
+
+      await this.updateFlightSession(fullPath, updatedSession);
+      console.log(`[FileSystemManager] Recalculated metadata for session ${session.id}: max_alt=${maxAltitude}, duration=${actualDuration}s`);
+    } catch (error) {
+      console.error(`[FileSystemManager] Error recalculating metadata for ${filePath}:`, error);
+      throw error;
+    }
+  }
+
+  // Helper method to calculate distance between two points (Haversine formula)
+  private static calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+    const R = 3440.065; // Radius of Earth in nautical miles
+    const dLat = this.toRadians(lat2 - lat1);
+    const dLon = this.toRadians(lon2 - lon1);
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(this.toRadians(lat1)) * Math.cos(this.toRadians(lat2)) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  }
+
+  private static toRadians(degrees: number): number {
+    return degrees * (Math.PI / 180);
   }
 
   // Delete flight session
@@ -230,8 +362,17 @@ class FileSystemManager {
   }
 }
 
+// Add command line switches before app.whenReady()
+if (app && app.commandLine) {
+  app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
+  app.commandLine.appendSwitch('disable-features', 'VizDisplayCompositor');
+  app.commandLine.appendSwitch('disable-web-security');
+  app.commandLine.appendSwitch('disable-dev-shm-usage');
+  app.commandLine.appendSwitch('no-sandbox');
+}
+
 class MainWindow {
-  private window: BrowserWindow | null = null;
+  private window: BrowserWindowType | null = null;
 
   constructor() {
     this.initializeApp();
@@ -267,6 +408,10 @@ class MainWindow {
         nodeIntegration: false,
         contextIsolation: true,
         preload: path.join(__dirname, '../main/preload.js'),
+        webSecurity: true,
+        disableHtmlFullscreenWindowResize: true,
+        experimentalFeatures: false,
+        spellcheck: false,
       },
       show: false,
       backgroundColor: '#0d1117',
@@ -283,7 +428,22 @@ class MainWindow {
       ? 'http://localhost:8080' 
       : `file://${path.join(__dirname, '../renderer/index.html')}`;
 
+    console.log('[Main] Loading renderer URL:', htmlPath);
     this.window.loadURL(htmlPath);
+
+    // Add load event listeners for debugging
+    this.window.webContents.on('did-start-loading', () => {
+      console.log('[Main] Renderer started loading');
+    });
+
+    this.window.webContents.on('did-finish-load', () => {
+      console.log('[Main] Renderer finished loading');
+    });
+
+    this.window.webContents.on('did-fail-load', (_event: any, errorCode: any, errorDescription: any, validatedURL: any) => {
+      console.error('[Main] Renderer failed to load:', errorCode, errorDescription, validatedURL);
+    });
+
 
     this.window.once('ready-to-show', () => {
       this.window?.show();
@@ -327,7 +487,7 @@ class MainWindow {
       
       this.sendToRenderer('simconnect-status', {
         status: 'connected',
-        message: `Connected to: ${connection.recvOpen.applicationName}`
+        message: 'Connected to simulator'
       });
       
       // Set up data definitions
@@ -723,7 +883,7 @@ class MainWindow {
     });
 
     // Window control handlers
-    ipcMain.handle('window-control', (event, action: string) => {
+    ipcMain.handle('window-control', (_event: any, action: string) => {
       if (!this.window) return { success: false, error: 'Window not available' };
       
       try {
@@ -751,7 +911,7 @@ class MainWindow {
     });
 
     // File system IPC handlers
-    ipcMain.handle('fs-save-flight-session', async (event, session: LocalFlightSession, dataPoints: import('../types/database').FlightDataPoint[]) => {
+    ipcMain.handle('fs-save-flight-session', async (_event: any, session: LocalFlightSession, dataPoints: import('../types/database').FlightDataPoint[]) => {
       try {
         const filePath = await FileSystemManager.saveFlightSession(session, dataPoints);
         return { success: true, filePath };
@@ -761,7 +921,7 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-load-flight-session', async (event, filePath: string) => {
+    ipcMain.handle('fs-load-flight-session', async (_event: any, filePath: string) => {
       try {
         const flightFile = await FileSystemManager.loadFlightSession(filePath);
         return { success: true, flightFile };
@@ -771,7 +931,7 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-update-flight-session', async (event, filePath: string, session: LocalFlightSession) => {
+    ipcMain.handle('fs-update-flight-session', async (_event: any, filePath: string, session: LocalFlightSession) => {
       try {
         await FileSystemManager.updateFlightSession(filePath, session);
         return { success: true };
@@ -781,7 +941,7 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-append-data-points', async (event, filePath: string, dataPoints: import('../types/database').FlightDataPoint[]) => {
+    ipcMain.handle('fs-append-data-points', async (_event: any, filePath: string, dataPoints: import('../types/database').FlightDataPoint[]) => {
       try {
         await FileSystemManager.appendDataPoints(filePath, dataPoints);
         return { success: true };
@@ -801,12 +961,89 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-delete-flight-session', async (event, filePath: string) => {
+    ipcMain.handle('fs-delete-flight-session', async (_event: any, filePath: string) => {
       try {
         await FileSystemManager.deleteFlightSession(filePath);
         return { success: true };
       } catch (error) {
         console.error('[Main] Error deleting flight session:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    ipcMain.handle('fs-recalculate-session-metadata', async (_event: any, sessionId: string) => {
+      try {
+        // First find the session file
+        const sessions = await FileSystemManager.listFlightSessions();
+        const session = sessions.find(s => s.id === sessionId);
+
+        if (!session) {
+          throw new Error('Flight session not found');
+        }
+
+        await FileSystemManager.recalculateSessionMetadata(session.localFilePath);
+        return { success: true };
+      } catch (error) {
+        console.error('[Main] Error recalculating session metadata:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    ipcMain.handle('fs-recalculate-all-metadata', async () => {
+      try {
+        const sessions = await FileSystemManager.listFlightSessions();
+        let successCount = 0;
+        let failCount = 0;
+
+        for (const session of sessions) {
+          try {
+            await FileSystemManager.recalculateSessionMetadata(session.localFilePath);
+            successCount++;
+          } catch (error) {
+            console.error(`[Main] Failed to recalculate metadata for session ${session.id}:`, error);
+            failCount++;
+          }
+        }
+
+        console.log(`[Main] Metadata recalculation complete: ${successCount} successful, ${failCount} failed`);
+        return { success: true, recalculated: successCount, failed: failCount };
+      } catch (error) {
+        console.error('[Main] Error recalculating all session metadata:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    ipcMain.handle('fs-export-flight-session', async (_event: any, sessionId: string, format: 'json' | 'csv' | 'gpx') => {
+      try {
+        let exportPath: string;
+
+        // First find the session file
+        const sessions = await FileSystemManager.listFlightSessions();
+        const session = sessions.find(s => s.id === sessionId);
+
+        if (!session) {
+          throw new Error('Flight session not found');
+        }
+
+        const filePath = session.localFilePath;
+
+        switch (format) {
+          case 'json':
+            exportPath = filePath; // JSON file already exists
+            break;
+          case 'csv':
+            exportPath = await FileSystemManager.exportSessionToCsv(filePath);
+            break;
+          case 'gpx':
+            exportPath = await FileSystemManager.exportSessionToGpx(filePath);
+            break;
+          default:
+            throw new Error(`Unsupported export format: ${format}`);
+        }
+
+        return { success: true, filePath: exportPath };
+      } catch (error) {
+        console.error(`[Main] Error exporting flight session as ${format}:`, error);
         return { success: false, error: error instanceof Error ? error.message : String(error) };
       }
     });
@@ -821,7 +1058,7 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-export-session-csv', async (event, filePath: string) => {
+    ipcMain.handle('fs-export-session-csv', async (_event: any, filePath: string) => {
       try {
         const csvPath = await FileSystemManager.exportSessionToCsv(filePath);
         return { success: true, csvPath };
@@ -831,7 +1068,7 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-export-session-gpx', async (event, filePath: string) => {
+    ipcMain.handle('fs-export-session-gpx', async (_event: any, filePath: string) => {
       try {
         const gpxPath = await FileSystemManager.exportSessionToGpx(filePath);
         return { success: true, gpxPath };
@@ -841,12 +1078,35 @@ class MainWindow {
       }
     });
 
-    ipcMain.handle('fs-ensure-directory', async (event, dirPath: string) => {
+    ipcMain.handle('fs-ensure-directory', async (_event: any, dirPath: string) => {
       try {
         await FileSystemManager.ensureDirectoryExists(dirPath);
         return { success: true };
       } catch (error) {
         console.error('[Main] Error ensuring directory exists:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    // Authentication IPC handlers
+    ipcMain.handle('auth-open-browser', async (_event: any, url: string) => {
+      try {
+        await shell.openExternal(url);
+        return { success: true };
+      } catch (error) {
+        console.error('[Main] Error opening browser:', error);
+        return { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    });
+
+    ipcMain.handle('auth-set-user', async (_event: any, userData: any) => {
+      try {
+        // Store user data for the session
+        // You could also persist this to secure storage if needed
+        console.log('[Main] User authenticated:', userData.email);
+        return { success: true };
+      } catch (error) {
+        console.error('[Main] Error setting user:', error);
         return { success: false, error: error instanceof Error ? error.message : String(error) };
       }
     });
@@ -860,5 +1120,5 @@ class MainWindow {
   }
 }
 
-// Initialize the application
+// Initialize the application (constructor calls initializeApp which handles whenReady)
 new MainWindow();

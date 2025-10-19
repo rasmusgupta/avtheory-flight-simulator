@@ -34,7 +34,7 @@ export interface LocalStorageStats {
 // File naming and path utilities
 export class LocalFileStorageUtils {
   static readonly FILE_VERSION = '1.0';
-  static readonly DEFAULT_BASE_PATH = 'flight-logs';
+  static readonly DEFAULT_BASE_PATH = ''; // Empty because FileSystemManager handles the base path
   
   static generateSessionFileName(session: FlightSession): string {
     const date = new Date(session.start_time);
@@ -51,7 +51,7 @@ export class LocalFileStorageUtils {
     const date = new Date(session.start_time);
     const folderName = this.generateDailyFolderName(date);
     const fileName = this.generateSessionFileName(session);
-    return `${basePath}/${folderName}/${fileName}`;
+    return basePath ? `${basePath}/${folderName}/${fileName}` : `${folderName}/${fileName}`;
   }
 
   static parseSessionIdFromPath(filePath: string): string | null {
@@ -109,9 +109,14 @@ export class LocalSessionManager {
     };
 
     // Save initial session file
-    this.currentSessionPath = await window.electronAPI?.fileSystem?.saveFlightSession(localSession, []);
+    const saveResult = await window.electronAPI?.fileSystem?.saveFlightSession(localSession, []);
+    if (!saveResult?.success || !saveResult.filePath) {
+      throw new Error(saveResult?.error || 'Failed to save session file');
+    }
+
+    this.currentSessionPath = saveResult.filePath;
     this.dataBuffer = [];
-    
+
     return this.currentSessionPath;
   }
 
@@ -140,10 +145,10 @@ export class LocalSessionManager {
     await this.flushBuffer();
 
     // Load current session and update it
-    const flightFile = await window.electronAPI?.fileSystem?.loadFlightSession(this.currentSessionPath);
-    if (flightFile) {
+    const loadResult = await window.electronAPI?.fileSystem?.loadFlightSession(this.currentSessionPath);
+    if (loadResult?.success && loadResult.flightFile) {
       const updatedSession: LocalFlightSession = {
-        ...flightFile.session,
+        ...loadResult.flightFile.session,
         ...sessionUpdates,
         updated_at: new Date().toISOString()
       };

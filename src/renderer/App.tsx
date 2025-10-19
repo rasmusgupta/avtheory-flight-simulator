@@ -5,6 +5,8 @@ import LoadingScreen from './components/LoadingScreen';
 import Sidebar from './components/Sidebar';
 import SettingsView from './components/SettingsView';
 import StandbyScreen from './components/StandbyScreen';
+import WindowControls from './components/WindowControls';
+import FlightHistory from './components/FlightHistory';
 import { useFlightSession } from '../hooks/useFlightSession';
 import { RealtimeFlightData } from '../types/database';
 import { useSettings } from '../contexts/SettingsContext';
@@ -28,6 +30,8 @@ interface SimConnectStatus {
 }
 
 function App() {
+  console.log('[App] React App component starting...');
+
   const [connectionStatus, setConnectionStatus] = useState<string>('initializing');
   const [flightData, setFlightData] = useState<FlightData | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -36,6 +40,7 @@ function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [currentView, setCurrentView] = useState('overview');
+  const [showFlightHistory, setShowFlightHistory] = useState(false);
 
   // Settings context
   const { settings } = useSettings();
@@ -57,7 +62,6 @@ function App() {
     bufferedDataCount,
     evaluateAutoRecording,
   } = useFlightSession({
-    autoSave: true,
     saveInterval: 5000,
     batchSize: 10,
   });
@@ -66,8 +70,12 @@ function App() {
     // Initialize renderer and set up IPC communication
     const initializeRenderer = async () => {
       try {
+        console.log('[Renderer] Starting renderer initialization...');
+        console.log('[Renderer] electronAPI available:', !!window.electronAPI);
+
         // Wait for DOM to be fully loaded
         await new Promise(resolve => setTimeout(resolve, 500));
+        console.log('[Renderer] DOM wait complete');
         
         // Signal to main process that renderer is ready
         const handshakeResult = await window.electronAPI?.rendererReady?.();
@@ -89,42 +97,13 @@ function App() {
         });
 
         // Set up flight data listener
+        console.log('[Renderer] Setting up flight data listener...');
         const dataCleanup = window.electronAPI?.onFlightDataUpdate?.((data: FlightData) => {
           console.log('[Renderer] Flight data update received:', data);
           setFlightData(data);
           setLastUpdate(new Date());
-
-          // Convert to realtime flight data format
-          const realtimeData: RealtimeFlightData = {
-            altitude: data.altitude,
-            airspeed: data.airspeed,
-            heading: data.heading,
-            latitude: data.latitude,
-            longitude: data.longitude,
-            verticalSpeed: data.verticalSpeed,
-            aircraft: data.aircraft,
-            groundSpeed: data.groundSpeed,
-            timestamp: new Date(),
-          };
-
-          // Evaluate auto-recording conditions
-          console.log('[App] Evaluating auto-recording conditions:', {
-            altitude: data.altitude,
-            airspeed: data.airspeed,
-            autoRecordingEnabled: settings.autoRecordingEnabled,
-            useMinimumConditions: settings.useMinimumConditions,
-            minAltitude: settings.minAltitudeForRecording,
-            minAirspeed: settings.minAirspeedForRecording,
-            currentSession: currentSession?.id || 'none',
-            isAutoRecording: isAutoRecording
-          });
-          evaluateAutoRecording(realtimeData, data.aircraft).catch(console.error);
-
-          // Log data to database if recording
-          if (isRecording && currentSession) {
-            addDataPoint(realtimeData).catch(console.error);
-          }
         });
+        console.log('[Renderer] Flight data listener setup complete');
 
         setIsLoading(false);
 
@@ -133,7 +112,7 @@ function App() {
           statusCleanup?.();
           dataCleanup?.();
         };
-        
+
       } catch (error) {
         console.error('[Renderer] Failed to initialize:', error);
         setConnectionStatus('error');
@@ -144,6 +123,48 @@ function App() {
 
     initializeRenderer();
   }, []);
+
+  // Handle flight data processing with proper dependencies
+  useEffect(() => {
+    console.log('[App] useEffect triggered, flightData:', flightData ? 'exists' : 'null');
+    if (!flightData) return;
+
+    const processFlightData = async () => {
+      // Convert to realtime flight data format
+      const realtimeData: RealtimeFlightData = {
+        altitude: flightData.altitude,
+        airspeed: flightData.airspeed,
+        heading: flightData.heading,
+        latitude: flightData.latitude,
+        longitude: flightData.longitude,
+        verticalSpeed: flightData.verticalSpeed,
+        aircraft: flightData.aircraft,
+        groundSpeed: flightData.groundSpeed,
+        timestamp: new Date(),
+      };
+
+      // Evaluate auto-recording conditions
+      console.log('[App] Processing flight data for recording evaluation:', {
+        altitude: flightData.altitude,
+        airspeed: flightData.airspeed,
+        autoRecordingEnabled: settings.autoRecordingEnabled,
+        useMinimumConditions: settings.useMinimumConditions,
+        minAltitude: settings.minAltitudeForRecording,
+        minAirspeed: settings.minAirspeedForRecording,
+        currentSession: currentSession?.id || 'none',
+        isRecording: isRecording,
+        isAutoRecording: isAutoRecording
+      });
+
+      try {
+        await evaluateAutoRecording(realtimeData, flightData.aircraft);
+      } catch (error) {
+        console.error('[App] Error in evaluateAutoRecording:', error);
+      }
+    };
+
+    processFlightData();
+  }, [flightData, settings, currentSession, isRecording, isAutoRecording, evaluateAutoRecording]);
 
   const handleConnect = async () => {
     try {
@@ -222,10 +243,10 @@ function App() {
     }
   };
 
-  // Show loading screen during initialization
+  // Show loading screen during app initialization
   if (isLoading) {
     return (
-      <LoadingScreen 
+      <LoadingScreen
         message="Initializing AvTheory Flight Simulator"
       />
     );
@@ -241,100 +262,20 @@ function App() {
       {/* Header */}
       <header className="header">
         <div className="header-left">
-          {/* Empty left section for balance */}
+          {/* Left side is now empty - auth moved to sidebar */}
         </div>
-        
+
         <div className="header-center">
           <AvTheoryLogo size={40} showText={true} />
         </div>
-        
+
         <div className="header-controls">
-          {/* Flight Session Controls - Only show when connected */}
-          {connectionStatus === 'connected' && flightData && (
-            <div className="session-controls">
-              {!currentSession ? (
-                <button
-                  onClick={() => {
-                    console.log('[App] Manual start recording button clicked:', {
-                      flightData,
-                      sessionError,
-                      settings
-                    });
-                    startSession({ 
-                      type: 'General Aviation', 
-                      title: flightData.aircraft 
-                    }).then(result => {
-                      console.log('[App] Manual start session result:', result);
-                    }).catch(error => {
-                      console.error('[App] Manual start session error:', error);
-                    });
-                  }}
-                  className="btn btn-record"
-                >
-                  🔴 Start Recording
-                </button>
-              ) : (
-                <div className="recording-controls">
-                  {isRecording ? (
-                    <button
-                      onClick={pauseRecording}
-                      className="btn btn-pause"
-                    >
-                      ⏸️ Pause
-                    </button>
-                  ) : (
-                    <button
-                      onClick={resumeRecording}
-                      className="btn btn-resume"
-                    >
-                      ▶️ Resume
-                    </button>
-                  )}
-                  <button
-                    onClick={endSession}
-                    className="btn btn-stop"
-                  >
-                    ⏹️ Stop Recording
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-          
-          {/* Disconnect Button - Show when connected */}
-          {connectionStatus === 'connected' && (
-            <button
-              onClick={handleDisconnect}
-              className="nav-item nav-button disconnect-button header-disconnect"
-            >
-              Disconnect
-            </button>
-          )}
-          
           {/* Custom Title Bar Controls */}
-          <div className="title-bar-controls">
-            <button 
-              className="title-bar-button minimize-btn" 
-              onClick={handleMinimize}
-              title="Minimize"
-            >
-              −
-            </button>
-            <button 
-              className="title-bar-button maximize-btn" 
-              onClick={handleMaximize}
-              title="Maximize"
-            >
-              □
-            </button>
-            <button 
-              className="title-bar-button close-btn" 
-              onClick={handleClose}
-              title="Close"
-            >
-              ×
-            </button>
-          </div>
+          <WindowControls
+            onMinimize={handleMinimize}
+            onMaximize={handleMaximize}
+            onClose={handleClose}
+          />
         </div>
       </header>
 
@@ -348,6 +289,24 @@ function App() {
           onViewChange={setCurrentView}
           connectionStatus={statusMessage}
           getStatusColor={getStatusColor}
+          // Recording controls
+          isConnected={connectionStatus === 'connected'}
+          hasFlightData={!!flightData}
+          currentSession={currentSession}
+          isRecording={isRecording}
+          onStartRecording={() => {
+            if (flightData) {
+              startSession({
+                type: 'General Aviation',
+                title: flightData.aircraft
+              });
+            }
+          }}
+          onPauseRecording={pauseRecording}
+          onResumeRecording={resumeRecording}
+          onStopRecording={() => endSession(true)}
+          onDisconnect={handleDisconnect}
+          onShowFlightHistory={() => setShowFlightHistory(true)}
         />
 
         {/* Main Content Area */}
@@ -570,6 +529,13 @@ function App() {
           )}
         </div>
       </div>
+
+      {/* Flight History Modal */}
+      <FlightHistory
+        isVisible={showFlightHistory}
+        onClose={() => setShowFlightHistory(false)}
+      />
+
     </div>
   );
 }

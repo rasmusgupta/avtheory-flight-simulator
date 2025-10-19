@@ -38,6 +38,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
     exportSessionToGpx: (filePath: string) => ipcRenderer.invoke('fs-export-session-gpx', filePath),
     ensureDirectory: (dirPath: string) => ipcRenderer.invoke('fs-ensure-directory', dirPath),
   },
+
+  // Simplified flight history access
+  listFlightSessions: () => ipcRenderer.invoke('fs-list-flight-sessions'),
+  exportFlightSession: (sessionId: string, format: 'json' | 'csv' | 'gpx') => ipcRenderer.invoke('fs-export-flight-session', sessionId, format),
+  recalculateSessionMetadata: (sessionId: string) => ipcRenderer.invoke('fs-recalculate-session-metadata', sessionId),
+  recalculateAllMetadata: () => ipcRenderer.invoke('fs-recalculate-all-metadata'),
+
+  // Authentication operations
+  auth: {
+    openBrowser: (url: string) => ipcRenderer.invoke('auth-open-browser', url),
+    setUser: (user: any) => ipcRenderer.invoke('auth-set-user', user),
+    onAuthSuccess: (callback: (userData: any) => void) => {
+      ipcRenderer.on('auth-callback-success', (event, userData) => callback(userData));
+      return () => ipcRenderer.removeAllListeners('auth-callback-success');
+    },
+    onAuthError: (callback: (error: string) => void) => {
+      ipcRenderer.on('auth-callback-error', (event, error) => callback(error));
+      return () => ipcRenderer.removeAllListeners('auth-callback-error');
+    },
+  },
 });
 
 // Type definitions for the exposed API
@@ -71,6 +91,20 @@ declare global {
         exportSessionToCsv: (filePath: string) => Promise<{ success: boolean; csvPath?: string; error?: string }>;
         exportSessionToGpx: (filePath: string) => Promise<{ success: boolean; gpxPath?: string; error?: string }>;
         ensureDirectory: (dirPath: string) => Promise<{ success: boolean; error?: string }>;
+      };
+
+      // Simplified flight history access
+      listFlightSessions: () => Promise<{ success: boolean; sessions?: any[]; error?: string }>;
+      exportFlightSession: (sessionId: string, format: 'json' | 'csv' | 'gpx') => Promise<{ success: boolean; filePath?: string; error?: string }>;
+      recalculateSessionMetadata: (sessionId: string) => Promise<{ success: boolean; error?: string }>;
+      recalculateAllMetadata: () => Promise<{ success: boolean; recalculated?: number; failed?: number; error?: string }>;
+
+      // Authentication operations
+      auth: {
+        openBrowser: (url: string) => Promise<{ success: boolean; error?: string }>;
+        setUser: (user: any) => Promise<{ success: boolean; error?: string }>;
+        onAuthSuccess: (callback: (userData: any) => void) => () => void;
+        onAuthError: (callback: (error: string) => void) => () => void;
       };
     };
   }

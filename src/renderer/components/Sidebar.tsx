@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FlightOverviewIcon, HistoryIcon, AircraftIcon, SettingsIcon, CollapseIcon, ExpandIcon } from './Icons';
+import { FlightOverviewIcon, HistoryIcon, AircraftIcon, SettingsIcon, CollapseIcon, ExpandIcon, RecordIcon, PlayIcon, PauseIcon, StopIcon, DisconnectIcon } from './Icons';
+import { User } from 'lucide-react';
 
 interface SidebarProps {
   isCollapsed: boolean;
@@ -8,6 +9,17 @@ interface SidebarProps {
   onViewChange: (view: string) => void;
   connectionStatus: string;
   getStatusColor: () => string;
+  // Recording controls
+  isConnected?: boolean;
+  hasFlightData?: boolean;
+  currentSession?: any;
+  isRecording?: boolean;
+  onStartRecording?: () => void;
+  onPauseRecording?: () => void;
+  onResumeRecording?: () => void;
+  onStopRecording?: () => void;
+  onDisconnect?: () => void;
+  onShowFlightHistory?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -17,6 +29,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onViewChange,
   connectionStatus,
   getStatusColor,
+  isConnected = false,
+  hasFlightData = false,
+  currentSession,
+  isRecording = false,
+  onStartRecording,
+  onPauseRecording,
+  onResumeRecording,
+  onStopRecording,
+  onDisconnect,
+  onShowFlightHistory,
 }) => {
   const navigationItems = [
     {
@@ -61,7 +83,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             key={item.id}
             className={`nav-item ${currentView === item.id ? 'nav-item-active' : ''}`}
-            onClick={() => onViewChange(item.id)}
+            onClick={() => {
+              if (item.id === 'history') {
+                onShowFlightHistory?.();
+              } else {
+                onViewChange(item.id);
+              }
+            }}
             title={isCollapsed ? item.label : item.description}
           >
             <span className="nav-icon">
@@ -75,6 +103,64 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </button>
         ))}
+
+        {/* Recording Controls - Show when connected and not collapsed */}
+        {isConnected && !isCollapsed && (
+          <div className="recording-controls-section">
+            <div className="controls-divider"></div>
+            <div className="recording-controls-compact">
+              {!currentSession ? (
+                <button
+                  onClick={onStartRecording}
+                  className="control-btn record-btn"
+                  disabled={!hasFlightData}
+                  title="Start Recording"
+                >
+                  <RecordIcon size={14} />
+                  <span>REC</span>
+                </button>
+              ) : (
+                <>
+                  {isRecording ? (
+                    <button
+                      onClick={onPauseRecording}
+                      className="control-btn pause-btn"
+                      title="Pause Recording"
+                    >
+                      <PauseIcon size={14} />
+                      <span>PAUSE</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={onResumeRecording}
+                      className="control-btn play-btn"
+                      title="Resume Recording"
+                    >
+                      <PlayIcon size={14} />
+                      <span>PLAY</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={onStopRecording}
+                    className="control-btn stop-btn"
+                    title="Stop Recording"
+                  >
+                    <StopIcon size={14} />
+                    <span>STOP</span>
+                  </button>
+                </>
+              )}
+              <button
+                onClick={onDisconnect}
+                className="control-btn disconnect-btn"
+                title="Disconnect"
+              >
+                <DisconnectIcon size={14} />
+                <span>DISC</span>
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Sidebar Footer */}
@@ -82,8 +168,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Connection Status */}
         <div className="sidebar-connection-status">
           <div className="connection-indicator">
-            <div 
-              className="status-dot" 
+            <div
+              className="status-dot"
               style={{ backgroundColor: getStatusColor() }}
             />
             {!isCollapsed && (
@@ -91,7 +177,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         </div>
-        
+
         {!isCollapsed && (
           <div className="sidebar-info">
             <p className="info-text">AvTheory Flight Simulator v2.0</p>

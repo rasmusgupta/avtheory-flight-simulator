@@ -1,22 +1,13 @@
 {
   "permissions": {
     "allow": [
-      "Bash(npm start)",
-      "Read(//c/dev/avtheory/avtheory/**)",
-      "Bash(npm install:*)",
+      "Bash(timeout 30 npm start)",
+      "Bash(dir \"%APPDATA%\\Electron\\flight-logs\" /s)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
       "Bash(npm run build:*)",
-      "Bash(electron:*)",
-      "Bash(npx:*)",
-      "Bash(timeout 15 npx electron dist/main/main.js)",
-      "Bash(timeout 20 npx electron dist/main/main.js)",
-      "WebSearch",
-      "WebFetch(domain:docs.flightsimulator.com)",
-      "WebFetch(domain:www.fsdeveloper.com)",
-      "WebFetch(domain:www.npmjs.com)",
-      "Bash(timeout 30 npx electron dist/main/main.js)",
-      "Bash(gh:*)",
-      "Bash(git init:*)",
-      "Bash(git add:*)"
+      "Bash(npm install:*)",
+      "Bash(npx:*)"
     ],
     "deny": [],
     "ask": []

@@ -54,6 +54,92 @@ export class DatabaseSyncService {
     return this.isActive;
   }
 
+  // Test database connection
+  async testConnection(): Promise<boolean> {
+    try {
+      // Try to make a simple query to test connection
+      await flightDataService.getFlightSessions(undefined, 1);
+      return true;
+    } catch (error) {
+      console.warn('[SyncService] Database connection test failed:', error);
+      return false;
+    }
+  }
+
+  // Check if a session exists in database and auto-sync if not
+  async checkAndAutoSync(localSession: LocalFlightSession): Promise<SyncResult | null> {
+    try {
+      // First test if we can connect to the database
+      const canConnect = await this.testConnection();
+      if (!canConnect) {
+        console.log(`[SyncService] Database not available, skipping sync for session ${localSession.id}`);
+        return null; // Skip sync if database unavailable
+      }
+
+      // Check if session exists in database
+      const existsInDb = await flightDataService.sessionExists(localSession.id);
+
+      if (existsInDb) {
+        console.log(`[SyncService] Session ${localSession.id} already exists in database`);
+        // Update local status to 'synced' if it wasn't already
+        if (localSession.syncStatus !== 'synced') {
+          await this.updateLocalSyncStatus(localSession.localFilePath, 'synced');
+        }
+        return null; // No sync needed
+      }
+
+      console.log(`[SyncService] Session ${localSession.id} not found in database, starting auto-sync...`);
+
+      // Update local sync status to 'syncing'
+      await this.updateLocalSyncStatus(localSession.localFilePath, 'syncing');
+
+      // Sync the session
+      const result = await this.syncSession(localSession);
+
+      // Update local sync status based on result
+      const newStatus = result.success ? 'synced' : 'failed';
+      await this.updateLocalSyncStatus(localSession.localFilePath, newStatus);
+
+      return result;
+    } catch (error) {
+      console.error(`[SyncService] Error in checkAndAutoSync for session ${localSession.id}:`, error);
+
+      // Update local sync status to 'failed'
+      await this.updateLocalSyncStatus(localSession.localFilePath, 'failed');
+
+      return {
+        success: false,
+        sessionId: localSession.id,
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  }
+
+  // Update the sync status of a local session file
+  private async updateLocalSyncStatus(filePath: string, status: 'pending' | 'syncing' | 'synced' | 'failed'): Promise<void> {
+    try {
+      // Load current session
+      const response = await window.electronAPI?.fileSystem?.loadFlightSession(filePath);
+      if (!response?.success || !response.flightFile) {
+        console.warn(`[SyncService] Could not load session to update sync status: ${filePath}`);
+        return;
+      }
+
+      // Update sync status
+      const updatedSession = {
+        ...response.flightFile.session,
+        syncStatus: status,
+        updated_at: new Date().toISOString()
+      };
+
+      // Save updated session
+      await window.electronAPI?.fileSystem?.updateFlightSession(filePath, updatedSession);
+      console.log(`[SyncService] Updated sync status to '${status}' for session ${updatedSession.id}`);
+    } catch (error) {
+      console.error(`[SyncService] Error updating sync status for ${filePath}:`, error);
+    }
+  }
+
   // Sync a single local flight session to database
   async syncSession(localSession: LocalFlightSession): Promise<SyncResult> {
     console.log(`[SyncService] Starting sync for session ${localSession.id}`);

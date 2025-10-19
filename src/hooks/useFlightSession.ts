@@ -1,13 +1,13 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { flightDataService } from '../lib/supabase';
-import { 
-  FlightSession, 
-  FlightDataPoint, 
-  RealtimeFlightData, 
-  FlightSessionStatus 
+import {
+  FlightSession,
+  FlightDataPoint,
+  RealtimeFlightData,
+  FlightSessionStatus
 } from '../types/database';
-import { 
+import {
   LocalFlightSession,
   LocalSessionManager,
   LocalFileStorageUtils
@@ -25,8 +25,8 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
   const {
     saveToLocal = true, // Default to local storage
     syncAfterSession = true, // Default to sync after session
-    saveInterval = 5000, // 5 seconds
-    batchSize = 10
+    saveInterval = 10000, // 10 seconds (reduce frequency)
+    batchSize = 50 // Larger batch size to reduce writes
   } = options;
 
   // Get settings from context
@@ -39,6 +39,7 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
   const [dataPointCount, setDataPointCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [isAutoRecording, setIsAutoRecording] = useState(false);
+  const [manualStopFlag, setManualStopFlag] = useState(false);
 
   // Internal state for local storage
   const localSessionManager = useRef(new LocalSessionManager());
@@ -47,6 +48,7 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
   const lastDataPointRef = useRef<FlightDataPoint | null>(null);
   const connectionLostTimeRef = useRef<Date | null>(null);
   const connectionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastFlushTimeRef = useRef<number>(0);
 
   // Auto-recording evaluation
   const shouldStartAutoRecording = useCallback((flightData: RealtimeFlightData): boolean => {
@@ -102,7 +104,7 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
 
       const baseSession: FlightSession = {
         id: sessionId,
-        user_id: undefined, // Can be set when user authentication is implemented
+        user_id: undefined, // User ID not needed - local storage only
         aircraft_type: aircraftInfo.type,
         aircraft_title: aircraftInfo.title,
         start_time: startTime.toISOString(),
@@ -190,8 +192,23 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
     }
   }, [currentSession, settings, startSession]);
 
+  // Flush local buffer to file
+  const flushLocalBuffer = useCallback(async () => {
+    if (!saveToLocal || localSessionManager.current.getBufferSize() === 0) {
+      return;
+    }
+
+    try {
+      await localSessionManager.current.flushBuffer();
+      console.log('[useFlightSession] Local buffer flushed successfully');
+    } catch (err) {
+      console.error('[useFlightSession] Failed to flush local buffer:', err);
+      setError(err instanceof Error ? err.message : 'Failed to save data');
+    }
+  }, [saveToLocal]);
+
   // End current flight session
-  const endSession = useCallback(async () => {
+  const endSession = useCallback(async (manualStop = false) => {
     if (!currentSession || !sessionStartTimeRef.current) {
       return null;
     }
@@ -213,6 +230,10 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         end_time: endTime.toISOString(),
         total_duration: totalDuration,
         flight_path_points: dataPointCount,
+        max_altitude: currentSession.max_altitude,
+        max_speed: currentSession.max_speed,
+        max_ground_speed: currentSession.max_ground_speed,
+        total_distance: currentSession.total_distance,
         updated_at: endTime.toISOString(),
       };
 
@@ -238,11 +259,11 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         }
       } else {
         // Legacy database mode
-        updatedSession = await flightDataService.updateFlightSession(currentSession.id, sessionUpdates);
+        const dbUpdatedSession = await flightDataService.updateFlightSession(currentSession.id, sessionUpdates);
         updatedSession = {
-          ...updatedSession,
+          ...dbUpdatedSession,
           localFilePath: '',
-          syncStatus: 'synced'
+          syncStatus: 'synced' as const
         };
       }
 
@@ -251,6 +272,12 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
       setIsAutoRecording(false);
       sessionStartTimeRef.current = null;
       lastDataPointRef.current = null;
+
+      // Set manual stop flag if this was a manual stop
+      if (manualStop) {
+        console.log('[useFlightSession] Manual stop requested, setting flag to prevent auto-restart');
+        setManualStopFlag(true);
+      }
 
       console.log('[useFlightSession] Session ended successfully:', updatedSession?.id);
       
@@ -289,15 +316,33 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
       connectionTimeoutRef.current = null;
     }
 
+    // Reset manual stop flag in certain conditions
+    if (manualStopFlag) {
+      // Reset if aircraft is on ground (landed)
+      if (flightData.altitude < settings.minAltitudeForRecording && flightData.airspeed < settings.minAirspeedForRecording) {
+        console.log('[useFlightSession] Aircraft appears to be on ground, resetting manual stop flag');
+        setManualStopFlag(false);
+      }
+      // Reset if no current session exists and flight conditions are good (new flight starting)
+      else if (!currentSession && shouldStartAutoRecording(flightData)) {
+        console.log('[useFlightSession] No active session and flight conditions good, resetting manual stop flag for new flight');
+        setManualStopFlag(false);
+      }
+    }
+
     // Check if we should start auto-recording
     const shouldStart = shouldStartAutoRecording(flightData);
-    console.log('[useFlightSession] Should start auto-recording?', shouldStart);
-    
-    if (!currentSession && shouldStart) {
+    console.log('[useFlightSession] Should start auto-recording?', shouldStart, 'Current session exists:', !!currentSession, 'Manual stop flag:', manualStopFlag);
+
+    if (!currentSession && shouldStart && !manualStopFlag) {
       console.log('[useFlightSession] Auto-recording conditions met, starting session...');
       try {
         const result = await autoStartSession(aircraftTitle);
         console.log('[useFlightSession] Auto-start session result:', result);
+        if (result) {
+          // Session was successfully created, add this data point to it
+          await addDataPoint(flightData);
+        }
       } catch (error) {
         console.error('[useFlightSession] Error starting auto session:', error);
       }
@@ -311,6 +356,15 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
       return;
     }
 
+    // Add data point to existing session if we have one and are recording
+    if (currentSession && isRecording) {
+      try {
+        await addDataPoint(flightData);
+      } catch (error) {
+        console.error('[useFlightSession] Error adding data point:', error);
+      }
+    }
+
     // Set timeout to stop recording if no data is received
     connectionTimeoutRef.current = setTimeout(() => {
       if (isAutoRecording && currentSession) {
@@ -318,22 +372,7 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         endSession().catch(console.error);
       }
     }, 30000); // 30 second timeout
-  }, [currentSession, isAutoRecording, shouldStartAutoRecording, shouldStopAutoRecording, autoStartSession, endSession, settings]);
-
-  // Flush local buffer to file
-  const flushLocalBuffer = useCallback(async () => {
-    if (!saveToLocal || localSessionManager.current.getBufferSize() === 0) {
-      return;
-    }
-
-    try {
-      await localSessionManager.current.flushBuffer();
-      console.log('[useFlightSession] Local buffer flushed successfully');
-    } catch (err) {
-      console.error('[useFlightSession] Failed to flush local buffer:', err);
-      setError(err instanceof Error ? err.message : 'Failed to save data');
-    }
-  }, [saveToLocal]);
+  }, [currentSession, isAutoRecording, shouldStartAutoRecording, shouldStopAutoRecording, autoStartSession, endSession, settings, manualStopFlag]);
 
   // Add flight data point
   const addDataPoint = useCallback(async (flightData: RealtimeFlightData) => {
@@ -360,18 +399,6 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         gear_position: flightData.gearPosition,
       };
 
-      // Update session statistics
-      setCurrentSession(prev => {
-        if (!prev) return null;
-        
-        return {
-          ...prev,
-          max_altitude: Math.max(prev.max_altitude, flightData.altitude),
-          max_speed: Math.max(prev.max_speed, flightData.airspeed),
-          max_ground_speed: Math.max(prev.max_ground_speed, flightData.groundSpeed),
-        };
-      });
-
       // Calculate distance if we have a previous point
       let distance = 0;
       if (lastDataPointRef.current) {
@@ -383,6 +410,19 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         );
       }
 
+      // Update session statistics
+      setCurrentSession(prev => {
+        if (!prev) return null;
+
+        return {
+          ...prev,
+          max_altitude: Math.max(prev.max_altitude, flightData.altitude),
+          max_speed: Math.max(prev.max_speed, flightData.airspeed),
+          max_ground_speed: Math.max(prev.max_ground_speed, flightData.groundSpeed),
+          total_distance: prev.total_distance + distance,
+        };
+      });
+
       lastDataPointRef.current = dataPoint;
       setDataPointCount(prev => prev + 1);
 
@@ -390,8 +430,11 @@ export const useFlightSession = (options: UseFlightSessionOptions = {}) => {
         // Add to local session manager
         localSessionManager.current.addDataPoints([dataPoint]);
 
-        // Flush buffer if it's getting full
-        if (localSessionManager.current.getBufferSize() >= batchSize) {
+        // Flush buffer if it's getting full, but not more than once every 2 seconds
+        const now = Date.now();
+        if (localSessionManager.current.getBufferSize() >= batchSize &&
+            (now - lastFlushTimeRef.current) > 2000) {
+          lastFlushTimeRef.current = now;
           await flushLocalBuffer();
         }
       } else {

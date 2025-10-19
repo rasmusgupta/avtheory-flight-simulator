@@ -1,10 +1,9 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Database } from '../types/database';
 
-// Supabase configuration
-// These should be moved to environment variables in production
-const SUPABASE_URL = 'https://placeholder.supabase.co'; // Replace with actual URL
-const SUPABASE_ANON_KEY = 'placeholder-key'; // Replace with actual key
+// Supabase configuration - should match your main AvTheory application
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-key';
 
 // Create Supabase client with generic types for now
 export const supabase = createClient(
@@ -97,6 +96,38 @@ export class FlightDataService {
     }
 
     return data;
+  }
+
+  // Check if a flight session exists in the database
+  async sessionExists(sessionId: string): Promise<boolean> {
+    try {
+      const { data, error } = await this.client
+        .from('flight_sessions')
+        .select('id')
+        .eq('id', sessionId)
+        .single();
+
+      // If no error and we got data, session exists
+      if (!error && data) {
+        return true;
+      }
+
+      // If error is 'PGRST116' (no rows returned), session doesn't exist
+      if (error && error.code === 'PGRST116') {
+        return false;
+      }
+
+      // For other errors, throw to handle appropriately
+      if (error) {
+        throw error;
+      }
+
+      return false;
+    } catch (error) {
+      console.warn('Error checking session existence:', error);
+      // On error, assume session doesn't exist to trigger sync attempt
+      return false;
+    }
   }
 
   // Flight Data Points

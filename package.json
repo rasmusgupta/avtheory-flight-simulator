@@ -5,7 +5,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "dev": "concurrently \"npm run dev:main\" \"npm run dev:renderer\"",
-    "dev:main": "tsc src/main/*.ts --outDir dist --target es2020 --module commonjs --moduleResolution node --esModuleInterop --allowSyntheticDefaultImports --strict --skipLibCheck && node dist/main/main.js",
+    "dev:main": "tsc src/main/main.ts src/main/preload.ts --outDir dist --target es2020 --module commonjs --moduleResolution node --esModuleInterop --allowSyntheticDefaultImports --skipLibCheck --noImplicitAny false && electron dist/main/main.js",
     "dev:renderer": "webpack serve --config webpack.renderer.config.js --mode development",
     "build": "tsc && webpack --config webpack.renderer.config.js --mode production",
     "start": "npm run build && electron dist/main/main.js",
@@ -33,7 +33,9 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.57.2",
     "@types/leaflet": "^1.9.20",
+    "dotenv": "^17.2.2",
     "leaflet": "^1.9.4",
+    "lucide-react": "^0.544.0",
     "node-simconnect": "^4.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
