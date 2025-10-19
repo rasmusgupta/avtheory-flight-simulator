@@ -8,6 +8,7 @@ import StandbyScreen from './components/StandbyScreen';
 import WindowControls from './components/WindowControls';
 import FlightHistory from './components/FlightHistory';
 import { useFlightSession } from '../hooks/useFlightSession';
+import { useLocalFlightServer } from '../hooks/useLocalFlightServer';
 import { RealtimeFlightData } from '../types/database';
 import { useSettings } from '../contexts/SettingsContext';
 import bgBlueDark from '../../bg_bluedark.png';
@@ -32,6 +33,9 @@ interface SimConnectStatus {
 function App() {
   console.log('[App] React App component starting...');
 
+  // Connect to local flight data server
+  const { flightData: serverFlightData, serverConnected } = useLocalFlightServer();
+
   const [connectionStatus, setConnectionStatus] = useState<string>('initializing');
   const [flightData, setFlightData] = useState<FlightData | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -44,6 +48,14 @@ function App() {
 
   // Settings context
   const { settings } = useSettings();
+
+  // Update flight data from local server when available
+  useEffect(() => {
+    if (serverFlightData) {
+      setFlightData(serverFlightData);
+      setLastUpdate(new Date(serverFlightData.timestamp));
+    }
+  }, [serverFlightData]);
 
   // Flight session management
   const {
