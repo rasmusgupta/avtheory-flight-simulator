@@ -48,7 +48,7 @@ module.exports = (env, argv) => {
       clean: true,
     },
     devServer: {
-      port: 8080,
+      port: 8888,
       hot: true,
       static: [
         {

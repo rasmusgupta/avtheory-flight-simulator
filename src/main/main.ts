@@ -1,6 +1,7 @@
 // Use require for Electron to avoid TypeScript compilation issues
-const electron = require('electron');
-const { app, BrowserWindow, ipcMain, shell } = electron;
+const electron: any = require('electron');
+const app = electron.app;
+const { BrowserWindow, ipcMain, shell } = electron;
 
 // Type declarations for TypeScript
 type BrowserWindowType = typeof BrowserWindow extends new (...args: any[]) => infer T ? T : any;
@@ -434,10 +435,10 @@ class MainWindow {
       maximizable: true,
     });
 
-    // In development, use webpack dev server  
+    // In development, use webpack dev server
     const isDev = process.env.NODE_ENV === 'development';
-    const htmlPath = isDev 
-      ? 'http://localhost:8080' 
+    const htmlPath = isDev
+      ? 'http://localhost:8888'
       : `file://${path.join(__dirname, '../renderer/index.html')}`;
 
     console.log('[Main] Loading renderer URL:', htmlPath);
